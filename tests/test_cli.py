@@ -1031,6 +1031,8 @@ def test_start_aborts_cleanly_on_unremappable_port_conflict(tmp_path):
     media_path = str(tmp_path / "media")
 
     with patch(
+        "installer.cli.detect_docker", return_value=_DOCKER_READY
+    ), patch(
         "installer.cli.detect_system", return_value=make_system_info()
     ), patch(
         "installer.cli.detect_disk",
@@ -1069,6 +1071,8 @@ def test_start_aborts_with_identified_port_owner_in_output(tmp_path):
     media_path = str(tmp_path / "media")
 
     with patch(
+        "installer.cli.detect_docker", return_value=_DOCKER_READY
+    ), patch(
         "installer.cli.detect_system", return_value=make_system_info()
     ), patch(
         "installer.cli.detect_disk",
@@ -1308,6 +1312,8 @@ def test_start_port_conflict_unremappable_service_exits_1(tmp_path):
     }
 
     with patch(
+        "installer.cli.detect_docker", return_value=_DOCKER_READY
+    ), patch(
         "installer.cli.detect_system", return_value=make_system_info()
     ), patch(
         "installer.cli.detect_disk",
