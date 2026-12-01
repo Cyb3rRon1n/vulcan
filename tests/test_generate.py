@@ -4698,3 +4698,130 @@ def test_travel_sync_values_survive_a_no_home_sync_then_home_sync_rebuild(tmp_pa
 
     write_stack(travel_config(enabled_optional={"tailscale"}, media_path=media), output_dir=stack)
     assert "TRAVEL_SYNC_FROM=you@home-box" in env.read_text()
+
+
+def _recyclarr_config(tmp_path, apps=("sonarr", "radarr")):
+
+    return GenerationConfig(
+        tier=TIERS["light"],
+        media_path=str(tmp_path / "media-root"),
+        puid=1000,
+        pgid=1000,
+        timezone="UTC",
+        enabled_optional={"recyclarr"},
+        custom_services={"jellyfin", "recyclarr", *apps}
+    )
+
+
+def test_write_stack_seeds_recyclarr_with_container_urls_and_secret_refs(tmp_path):
+
+    # Recyclarr's own first-start scaffold points at http://localhost:8989,
+    # which inside its container is Recyclarr itself - found live on a real
+    # install that had failed "Connection refused" every night for months.
+    result = write_stack(_recyclarr_config(tmp_path), output_dir=tmp_path / "stack")
+
+    recyclarr_dir = tmp_path / "stack" / "config" / "recyclarr"
+    seeded = yaml.safe_load(
+        (recyclarr_dir / "recyclarr.yml").read_text().replace("!secret", "")
+    )
+    assert seeded["sonarr"]["sonarr"]["base_url"] == "http://sonarr:8989"
+    assert seeded["radarr"]["radarr"]["base_url"] == "http://radarr:7878"
+    assert "localhost" not in (recyclarr_dir / "recyclarr.yml").read_text()
+    assert "!secret sonarr_api_key" in (recyclarr_dir / "recyclarr.yml").read_text()
+
+    secrets_yml = yaml.safe_load((recyclarr_dir / "secrets.yml").read_text())
+    assert secrets_yml == {"sonarr_api_key": "CHANGEME", "radarr_api_key": "CHANGEME"}
+    assert (recyclarr_dir / "secrets.yml").stat().st_mode & 0o077 == 0
+    assert any("vulcan build" in w and "secrets.yml" in w for w in result["warnings"])
+
+
+def test_write_stack_recyclarr_only_seeds_enabled_arrs(tmp_path):
+
+    write_stack(_recyclarr_config(tmp_path, apps=("sonarr",)), output_dir=tmp_path / "stack")
+
+    seeded = (tmp_path / "stack" / "config" / "recyclarr" / "recyclarr.yml").read_text()
+    assert "sonarr:" in seeded
+    assert "radarr" not in seeded
+
+
+def test_write_stack_fills_recyclarr_keys_from_started_arrs_on_rebuild(tmp_path):
+
+    stack = tmp_path / "stack"
+    write_stack(_recyclarr_config(tmp_path), output_dir=stack)
+
+    # Sonarr has started and written its key; Radarr hasn't yet.
+    (stack / "config" / "sonarr" / "config.xml").write_text(
+        "<Config>\n  <ApiKey>abc123</ApiKey>\n</Config>\n"
+    )
+    result = write_stack(_recyclarr_config(tmp_path), output_dir=stack)
+
+    secrets_yml = yaml.safe_load((stack / "config" / "recyclarr" / "secrets.yml").read_text())
+    assert secrets_yml == {"sonarr_api_key": "abc123", "radarr_api_key": "CHANGEME"}
+    assert any("radarr" in w.lower() and "secrets.yml" in w for w in result["warnings"])
+
+
+def test_write_stack_never_overwrites_recyclarr_user_values(tmp_path):
+
+    stack = tmp_path / "stack"
+    recyclarr_dir = stack / "config" / "recyclarr"
+    recyclarr_dir.mkdir(parents=True)
+    (recyclarr_dir / "recyclarr.yml").write_text("# hand-written\n")
+    (recyclarr_dir / "secrets.yml").write_text("sonarr_api_key: typed-by-user\n")
+    (stack / "config" / "sonarr").mkdir(parents=True)
+    (stack / "config" / "sonarr" / "config.xml").write_text("<ApiKey>other</ApiKey>")
+
+    write_stack(_recyclarr_config(tmp_path), output_dir=stack)
+
+    assert (recyclarr_dir / "recyclarr.yml").read_text() == "# hand-written\n"
+    assert (recyclarr_dir / "secrets.yml").read_text() == "sonarr_api_key: typed-by-user\n"
+
+
+def _decluttarr_config(tmp_path):
+
+    return GenerationConfig(
+        tier=TIERS["light"],
+        media_path=str(tmp_path / "media-root"),
+        puid=1000,
+        pgid=1000,
+        timezone="UTC",
+        enabled_optional={"decluttarr"},
+        custom_services={"jellyfin", "decluttarr", "radarr", "sonarr", "sabnzbd"}
+    )
+
+
+def test_write_stack_fills_decluttarr_keys_from_started_apps_on_rebuild(tmp_path):
+
+    stack = tmp_path / "stack"
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    config_path = stack / "config" / "decluttarr" / "config.yaml"
+    config_path.write_text(config_path.read_text() + "# my own note\n")
+    (stack / "config" / "radarr" / "config.xml").write_text("<Config><ApiKey>radkey</ApiKey></Config>")
+    (stack / "config" / "sabnzbd" / "sabnzbd.ini").write_text("[misc]\napi_key = sabkey\n")
+
+    result = write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    seeded = yaml.safe_load(config_path.read_text())
+    assert seeded["instances"]["radarr"][0]["api_key"] == "radkey"
+    assert seeded["instances"]["sonarr"][0]["api_key"] == "CHANGEME"
+    assert seeded["download_clients"]["sabnzbd"][0]["api_key"] == "sabkey"
+    assert "# my own note" in config_path.read_text()
+    assert any("sonarr" in w and "CHANGEME" in w for w in result["warnings"])
+    assert not any("radarr" in w and "CHANGEME" in w for w in result["warnings"])
+
+
+def test_write_stack_never_overwrites_decluttarr_user_keys(tmp_path):
+
+    stack = tmp_path / "stack"
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    config_path = stack / "config" / "decluttarr" / "config.yaml"
+    config_path.write_text(config_path.read_text().replace(
+        'base_url: "http://radarr:7878"\n      api_key: "CHANGEME"',
+        'base_url: "http://radarr:7878"\n      api_key: "typed-by-user"'
+    ))
+    (stack / "config" / "radarr" / "config.xml").write_text("<ApiKey>other</ApiKey>")
+
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    assert yaml.safe_load(config_path.read_text())["instances"]["radarr"][0]["api_key"] == "typed-by-user"

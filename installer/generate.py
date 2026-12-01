@@ -1415,6 +1415,117 @@ def render_authelia_configuration(config: GenerationConfig, host_ip: str | None)
     )
 
 
+_RECYCLARR_APPS = {"sonarr": 8989, "radarr": 7878}
+
+
+def read_app_api_key(output_dir: Path, app: str) -> str | None:
+    """An app's own API key from its config dir, or None before it first starts.
+
+    The *arrs write <ApiKey> to config.xml on first start; SABnzbd writes
+    `api_key = ...` to sabnzbd.ini.
+    """
+
+    if app == "sabnzbd":
+        path, pattern = "sabnzbd.ini", r"(?m)^api_key = (\S+)"
+    else:
+        path, pattern = "config.xml", r"<ApiKey>([^<]+)</ApiKey>"
+
+    try:
+        match = re.search(pattern, (output_dir / "config" / app / path).read_text())
+    except OSError:
+        return None
+
+    return match.group(1) if match else None
+
+
+def fill_decluttarr_keys(output_dir: Path) -> list[str]:
+    """Replace "CHANGEME" api_keys in decluttarr's config with each app's real key.
+
+    Decluttarr has no env/secret substitution, so keys must be literal in
+    config.yaml. Edits in place (comments and user edits survive) and only
+    ever replaces CHANGEME. Returns the apps still on CHANGEME.
+    """
+
+    config_path = output_dir / "config" / "decluttarr" / "config.yaml"
+
+    if not config_path.exists():
+        return []
+
+    text = config_path.read_text()
+    original = text
+
+    for app in ("radarr", "sonarr", "lidarr", "readarr", "sabnzbd"):
+
+        key = read_app_api_key(output_dir, app)
+
+        if key:
+            text = re.sub(
+                rf'(base_url: "http://{app}:\d+"\s*\n\s*api_key: )"CHANGEME"',
+                lambda m: f'{m.group(1)}"{key}"',
+                text
+            )
+
+    if text != original:
+        config_path.write_text(text)
+
+    return re.findall(r'base_url: "http://(\w+):\d+"\s*\n\s*api_key: "CHANGEME"', text)
+
+
+def seed_recyclarr(output_dir: Path, enabled: set[str]) -> list[str]:
+    """Pre-wire Recyclarr to the enabled *arrs and fill in their API keys.
+
+    Recyclarr's own first-start scaffold points at http://localhost:8989,
+    which inside its container is Recyclarr itself, so it fails nightly
+    with "Connection refused" (found live on a real install). Keys live in
+    secrets.yml; a CHANGEME placeholder is replaced by the app's real key
+    once its config.xml exists (i.e. on any `vulcan build` after first
+    start). Never touches a recyclarr.yml or a key the user wrote.
+    Returns the apps still without a key.
+    """
+
+    recyclarr_dir = output_dir / "config" / "recyclarr"
+    config_path = recyclarr_dir / "recyclarr.yml"
+    secrets_path = recyclarr_dir / "secrets.yml"
+    apps = [app for app in _RECYCLARR_APPS if app in enabled]
+
+    if not apps:
+        return []
+
+    if not config_path.exists():
+
+        recyclarr_dir.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            "# Seeded by Vulcan. Add custom_formats / quality_profiles per instance:\n"
+            "# docker exec recyclarr recyclarr config list templates\n"
+            + "".join(
+                f"{app}:\n  {app}:\n    base_url: http://{app}:{_RECYCLARR_APPS[app]}\n"
+                f"    api_key: !secret {app}_api_key\n"
+                for app in apps
+            )
+        )
+        secrets_path.write_text("".join(f"{app}_api_key: CHANGEME\n" for app in apps))
+        secrets_path.chmod(0o600)
+
+    if not secrets_path.exists():
+        return []
+
+    keys = yaml.safe_load(secrets_path.read_text()) or {}
+    filled = False
+
+    for app in apps:
+
+        key = read_app_api_key(output_dir, app)
+
+        if key and keys.get(f"{app}_api_key") == "CHANGEME":
+            keys[f"{app}_api_key"] = key
+            filled = True
+
+    if filled:
+        secrets_path.write_text("".join(f"{k}: {v}\n" for k, v in keys.items()))
+
+    return [app for app in apps if keys.get(f"{app}_api_key") == "CHANGEME"]
+
+
 def render_decluttarr_config(config: GenerationConfig) -> str:
 
     template = _jinja_env().get_template("decluttarr-config.yaml.j2")
@@ -2255,13 +2366,18 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
 
     if "recyclarr" in enabled_service_keys(config):
 
-        warnings.append(
-            "Recyclarr will scaffold a starter config at stack/config/recyclarr/recyclarr.yml "
-            "on first start with only a sonarr: section and placeholder values - add a radarr: "
-            "section alongside it, then set each base_url/api_key to the real API key from "
-            "Settings > General in that app's web UI and http://radarr:7878 / http://sonarr:8989 "
-            "before it can sync anything."
-        )
+        missing = seed_recyclarr(output_dir, enabled_service_keys(config))
+
+        if missing:
+
+            warnings.append(
+                "Recyclarr is pre-wired to " + ", ".join(missing) + " at "
+                "stack/config/recyclarr/recyclarr.yml, but no API key yet: start the stack, "
+                "then run `vulcan build` again and the key is read from each app automatically "
+                "(or paste it from the app's Settings > General into "
+                "stack/config/recyclarr/secrets.yml). It syncs nothing until you add custom "
+                "formats - `docker exec recyclarr recyclarr config list templates`."
+            )
 
     if "decluttarr" in enabled_service_keys(config):
 
@@ -2272,13 +2388,17 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
             decluttarr_config_path.parent.mkdir(parents=True, exist_ok=True)
             decluttarr_config_path.write_text(render_decluttarr_config(config))
 
+        missing = fill_decluttarr_keys(output_dir)
         warnings.append(
-            "Decluttarr was pre-seeded with a starter config at "
-            "stack/config/decluttarr/config.yaml - real base_urls are already filled in, but "
-            "each api_key is a \"CHANGEME\" placeholder: edit the file directly and paste in "
-            "the real API key from Settings > General in each app's own web UI before "
-            "Decluttarr can connect. It starts in test_run: true (a dry run - nothing is "
-            "actually removed) - flip that to false once you've confirmed the config is right."
+            "Decluttarr is pre-wired at stack/config/decluttarr/config.yaml. "
+            + (
+                "Still \"CHANGEME\" api_key for " + ", ".join(missing) + ": start the stack, then "
+                "run `vulcan build` again and each key is read from the app automatically (or "
+                "paste it from the app's Settings > General). "
+                if missing else ""
+            )
+            + "It starts in test_run: true (a dry run - nothing is actually removed) - flip "
+            "that to false once you've confirmed the config is right."
         )
 
     if "maintainerr" in enabled_service_keys(config):
