@@ -449,8 +449,13 @@ Configure these last, once Radarr/Sonarr are already connected to Prowlarr
 and downloading successfully - all three sit on top of a working *arr
 setup rather than replacing any part of it:
 
-- **Recyclarr** needs each app's real API key and base URL added to
-  `stack/config/recyclarr/recyclarr.yml`.
+- **Recyclarr** is pre-wired to Radarr/Sonarr in
+  `stack/config/recyclarr/recyclarr.yml`. Their API keys go in
+  `secrets.yml` next to it: run `vulcan build` again once the stack has
+  started and Vulcan reads each key from the app itself (or paste them
+  in). It then connects but syncs nothing until you add custom formats or
+  quality profiles - start from `docker exec recyclarr recyclarr config
+  list templates`.
 - **Decluttarr** was pre-seeded with real base URLs, but each `api_key` is
   still a placeholder - edit `stack/config/decluttarr/config.yaml`
   directly. It starts in `test_run: true` (a dry run) - flip that once
