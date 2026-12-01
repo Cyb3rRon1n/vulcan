@@ -456,9 +456,11 @@ setup rather than replacing any part of it:
   in). It then connects but syncs nothing until you add custom formats or
   quality profiles - start from `docker exec recyclarr recyclarr config
   list templates`.
-- **Decluttarr** was pre-seeded with real base URLs, but each `api_key` is
-  still a placeholder - edit `stack/config/decluttarr/config.yaml`
-  directly. It starts in `test_run: true` (a dry run) - flip that once
+- **Decluttarr** was pre-seeded with real base URLs in
+  `stack/config/decluttarr/config.yaml`. Each `api_key` starts as
+  `CHANGEME`: run `vulcan build` again once the stack has started and
+  Vulcan fills in each app's real key (only `CHANGEME` values are ever
+  replaced). It starts in `test_run: true` (a dry run) - flip that once
   you've confirmed the config is right.
   - For qBittorrent specifically, you don't need an api_key at all -
     qBittorrent's own WebUI > Options > "Bypass authentication for

@@ -1418,6 +1418,59 @@ def render_authelia_configuration(config: GenerationConfig, host_ip: str | None)
 _RECYCLARR_APPS = {"sonarr": 8989, "radarr": 7878}
 
 
+def read_app_api_key(output_dir: Path, app: str) -> str | None:
+    """An app's own API key from its config dir, or None before it first starts.
+
+    The *arrs write <ApiKey> to config.xml on first start; SABnzbd writes
+    `api_key = ...` to sabnzbd.ini.
+    """
+
+    if app == "sabnzbd":
+        path, pattern = "sabnzbd.ini", r"(?m)^api_key = (\S+)"
+    else:
+        path, pattern = "config.xml", r"<ApiKey>([^<]+)</ApiKey>"
+
+    try:
+        match = re.search(pattern, (output_dir / "config" / app / path).read_text())
+    except OSError:
+        return None
+
+    return match.group(1) if match else None
+
+
+def fill_decluttarr_keys(output_dir: Path) -> list[str]:
+    """Replace "CHANGEME" api_keys in decluttarr's config with each app's real key.
+
+    Decluttarr has no env/secret substitution, so keys must be literal in
+    config.yaml. Edits in place (comments and user edits survive) and only
+    ever replaces CHANGEME. Returns the apps still on CHANGEME.
+    """
+
+    config_path = output_dir / "config" / "decluttarr" / "config.yaml"
+
+    if not config_path.exists():
+        return []
+
+    text = config_path.read_text()
+    original = text
+
+    for app in ("radarr", "sonarr", "lidarr", "readarr", "sabnzbd"):
+
+        key = read_app_api_key(output_dir, app)
+
+        if key:
+            text = re.sub(
+                rf'(base_url: "http://{app}:\d+"\s*\n\s*api_key: )"CHANGEME"',
+                lambda m: f'{m.group(1)}"{key}"',
+                text
+            )
+
+    if text != original:
+        config_path.write_text(text)
+
+    return re.findall(r'base_url: "http://(\w+):\d+"\s*\n\s*api_key: "CHANGEME"', text)
+
+
 def seed_recyclarr(output_dir: Path, enabled: set[str]) -> list[str]:
     """Pre-wire Recyclarr to the enabled *arrs and fill in their API keys.
 
@@ -1461,19 +1514,10 @@ def seed_recyclarr(output_dir: Path, enabled: set[str]) -> list[str]:
 
     for app in apps:
 
-        if keys.get(f"{app}_api_key") != "CHANGEME":
-            continue
+        key = read_app_api_key(output_dir, app)
 
-        try:
-            match = re.search(
-                r"<ApiKey>([^<]+)</ApiKey>",
-                (output_dir / "config" / app / "config.xml").read_text()
-            )
-        except OSError:
-            continue
-
-        if match:
-            keys[f"{app}_api_key"] = match.group(1)
+        if key and keys.get(f"{app}_api_key") == "CHANGEME":
+            keys[f"{app}_api_key"] = key
             filled = True
 
     if filled:
@@ -2344,13 +2388,17 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
             decluttarr_config_path.parent.mkdir(parents=True, exist_ok=True)
             decluttarr_config_path.write_text(render_decluttarr_config(config))
 
+        missing = fill_decluttarr_keys(output_dir)
         warnings.append(
-            "Decluttarr was pre-seeded with a starter config at "
-            "stack/config/decluttarr/config.yaml - real base_urls are already filled in, but "
-            "each api_key is a \"CHANGEME\" placeholder: edit the file directly and paste in "
-            "the real API key from Settings > General in each app's own web UI before "
-            "Decluttarr can connect. It starts in test_run: true (a dry run - nothing is "
-            "actually removed) - flip that to false once you've confirmed the config is right."
+            "Decluttarr is pre-wired at stack/config/decluttarr/config.yaml. "
+            + (
+                "Still \"CHANGEME\" api_key for " + ", ".join(missing) + ": start the stack, then "
+                "run `vulcan build` again and each key is read from the app automatically (or "
+                "paste it from the app's Settings > General). "
+                if missing else ""
+            )
+            + "It starts in test_run: true (a dry run - nothing is actually removed) - flip "
+            "that to false once you've confirmed the config is right."
         )
 
     if "maintainerr" in enabled_service_keys(config):

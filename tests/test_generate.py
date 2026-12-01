@@ -4774,3 +4774,54 @@ def test_write_stack_never_overwrites_recyclarr_user_values(tmp_path):
 
     assert (recyclarr_dir / "recyclarr.yml").read_text() == "# hand-written\n"
     assert (recyclarr_dir / "secrets.yml").read_text() == "sonarr_api_key: typed-by-user\n"
+
+
+def _decluttarr_config(tmp_path):
+
+    return GenerationConfig(
+        tier=TIERS["light"],
+        media_path=str(tmp_path / "media-root"),
+        puid=1000,
+        pgid=1000,
+        timezone="UTC",
+        enabled_optional={"decluttarr"},
+        custom_services={"jellyfin", "decluttarr", "radarr", "sonarr", "sabnzbd"}
+    )
+
+
+def test_write_stack_fills_decluttarr_keys_from_started_apps_on_rebuild(tmp_path):
+
+    stack = tmp_path / "stack"
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    config_path = stack / "config" / "decluttarr" / "config.yaml"
+    config_path.write_text(config_path.read_text() + "# my own note\n")
+    (stack / "config" / "radarr" / "config.xml").write_text("<Config><ApiKey>radkey</ApiKey></Config>")
+    (stack / "config" / "sabnzbd" / "sabnzbd.ini").write_text("[misc]\napi_key = sabkey\n")
+
+    result = write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    seeded = yaml.safe_load(config_path.read_text())
+    assert seeded["instances"]["radarr"][0]["api_key"] == "radkey"
+    assert seeded["instances"]["sonarr"][0]["api_key"] == "CHANGEME"
+    assert seeded["download_clients"]["sabnzbd"][0]["api_key"] == "sabkey"
+    assert "# my own note" in config_path.read_text()
+    assert any("sonarr" in w and "CHANGEME" in w for w in result["warnings"])
+    assert not any("radarr" in w and "CHANGEME" in w for w in result["warnings"])
+
+
+def test_write_stack_never_overwrites_decluttarr_user_keys(tmp_path):
+
+    stack = tmp_path / "stack"
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    config_path = stack / "config" / "decluttarr" / "config.yaml"
+    config_path.write_text(config_path.read_text().replace(
+        'base_url: "http://radarr:7878"\n      api_key: "CHANGEME"',
+        'base_url: "http://radarr:7878"\n      api_key: "typed-by-user"'
+    ))
+    (stack / "config" / "radarr" / "config.xml").write_text("<ApiKey>other</ApiKey>")
+
+    write_stack(_decluttarr_config(tmp_path), output_dir=stack)
+
+    assert yaml.safe_load(config_path.read_text())["instances"]["radarr"][0]["api_key"] == "typed-by-user"
