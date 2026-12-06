@@ -1612,9 +1612,9 @@ ZERO_CAP_SERVICES = {
     "recyclarr", "decluttarr", "maintainerr",
     "seerr", "flaresolverr", "traefik", "cloudflared",
     "dashy", "watchtower",
-    # ghcr.io/cyb3rron1n/atlas - plain Python, run as PUID + docker group
+    # ghcr.io/cyb3rron1n/lanxang - plain Python, run as PUID + docker group
     # (verified live on cyberpac under cap_drop: ALL): web view + scan loop.
-    "atlas", "atlas-scan",
+    "lanxang", "lanxang-scan",
     # gotson/komga:latest - Java app run as `user: PUID:PGID`, so no
     # s6-overlay root->PUID drop and no ownership fixup. Verified live
     # (cyberpac) under cap_drop: ALL, zero cap_add: starts, migrates its
@@ -1700,7 +1700,7 @@ SPECIAL_CAP_SERVICES = {
 
 # Containers rendered alongside a service key rather than being one: pihole's resolver,
 # Guacamole's schema writer / database / protocol proxy.
-HELPER_CONTAINERS = {"unbound", "guac-initdb", "guac-postgres", "guacd", "atlas-scan"}
+HELPER_CONTAINERS = {"unbound", "guac-initdb", "guac-postgres", "guacd", "lanxang-scan"}
 
 ALL_CAPPED_SERVICES = FIVE_CAP_SERVICES | ZERO_CAP_SERVICES | set(SPECIAL_CAP_SERVICES)
 
@@ -4273,65 +4273,65 @@ def test_traefik_template_routes_match_web_facing_services():
 
 # --- Lanxang (network map + ops assistant) ---------------------------------
 
-def test_atlas_renders_web_and_scan_containers_with_docker_group():
+def test_lanxang_renders_web_and_scan_containers_with_docker_group():
 
-    config = make_config("heavy", custom_services={"atlas", "jellyfin", "traefik", "authelia"}, domain="media.example.com")
+    config = make_config("heavy", custom_services={"lanxang", "jellyfin", "traefik", "authelia"}, domain="media.example.com")
 
     with patch("installer.generate.detect_docker_group_gid", return_value=975):
         services = yaml.safe_load(render_compose(config))["services"]
 
-    web, scan = services["atlas"], services["atlas-scan"]
+    web, scan = services["lanxang"], services["lanxang-scan"]
     assert web["image"] == scan["image"] == "ghcr.io/cyb3rron1n/lanxang:latest"
     assert web["group_add"] == scan["group_add"] == ["975"]
     assert web["user"] == "${PUID}:${PGID}"
     assert "/var/run/docker.sock:/var/run/docker.sock" in web["volumes"]
-    assert "./config/atlas/notes:/notes:ro" in web["volumes"]
-    assert "traefik.http.routers.atlas.middlewares=authelia@docker" in web["labels"]
+    assert "./config/lanxang/notes:/notes:ro" in web["volumes"]
+    assert "traefik.http.routers.lanxang.middlewares=authelia@docker" in web["labels"]
     assert scan["network_mode"] == "host"
     assert "networks" not in scan
     command = scan["command"][-1]
     assert "lanxang scan" in command
-    assert "lanxang map" in command and "ATLAS_SCAN_MINUTES" in command
-    assert "ATLAS_OLLAMA_HOST=${ATLAS_OLLAMA_HOST:-}" in web["environment"]
+    assert "lanxang map" in command and "LANXANG_SCAN_MINUTES" in command
+    assert "LANXANG_OLLAMA_HOST=${LANXANG_OLLAMA_HOST:-}" in web["environment"]
 
 
-def test_atlas_without_docker_group_renders_no_group_add():
+def test_lanxang_without_docker_group_renders_no_group_add():
 
     with patch("installer.generate.detect_docker_group_gid", return_value=None):
-        services = yaml.safe_load(render_compose(make_config("light", custom_services={"atlas"})))["services"]
+        services = yaml.safe_load(render_compose(make_config("light", custom_services={"lanxang"})))["services"]
 
-    assert "group_add" not in services["atlas"]
+    assert "group_add" not in services["lanxang"]
 
 
-def test_atlas_port_is_localhost_only_with_traefik_and_domain():
+def test_lanxang_port_is_localhost_only_with_traefik_and_domain():
 
-    config = make_config("heavy", custom_services={"atlas", "traefik"}, domain="media.example.com")
+    config = make_config("heavy", custom_services={"lanxang", "traefik"}, domain="media.example.com")
 
     services = yaml.safe_load(render_compose(config))["services"]
 
-    assert services["atlas"]["ports"] == ["127.0.0.1:8420:8420"]
+    assert services["lanxang"]["ports"] == ["127.0.0.1:8420:8420"]
 
 
-def test_atlas_port_is_lan_published_without_traefik_domain():
+def test_lanxang_port_is_lan_published_without_traefik_domain():
 
-    services = yaml.safe_load(render_compose(make_config("light", custom_services={"atlas"})))["services"]
+    services = yaml.safe_load(render_compose(make_config("light", custom_services={"lanxang"})))["services"]
 
-    assert services["atlas"]["ports"] == ["8420:8420"]
+    assert services["lanxang"]["ports"] == ["8420:8420"]
 
 
-def test_atlas_homepage_tile_opens_map_with_summary_widget():
+def test_lanxang_homepage_tile_opens_map_with_summary_widget():
 
-    config = make_config("heavy", custom_services={"atlas", "homepage", "traefik"}, domain="media.example.com")
+    config = make_config("heavy", custom_services={"lanxang", "homepage", "traefik"}, domain="media.example.com")
 
     groups = yaml.safe_load(render_homepage_services(config, "192.168.1.5"))
     tile = next(item["Lanxang (network map + ops assistant)"]
                 for group in groups for items in group.values() for item in items
                 if "Lanxang (network map + ops assistant)" in item)
 
-    assert tile["href"] == "https://atlas.media.example.com/map"
+    assert tile["href"] == "https://lanxang.media.example.com/map"
     assert tile["icon"] == "mdi-radar"
     assert tile["widget"]["type"] == "customapi"
-    assert tile["widget"]["url"] == "http://atlas:8420/api/summary"
+    assert tile["widget"]["url"] == "http://lanxang:8420/api/summary"
     assert tile["widget"]["mappings"] == [
         {"field": "to_triage", "label": "To triage"},
         {"field": "devices_quiet", "label": "Quiet"},
@@ -4340,52 +4340,52 @@ def test_atlas_homepage_tile_opens_map_with_summary_widget():
     ]
 
 
-def test_atlas_is_admin_only_behind_authelia():
+def test_lanxang_is_admin_only_behind_authelia():
 
-    config = make_config("heavy", custom_services={"atlas", "authelia", "traefik"}, domain="media.example.com")
+    config = make_config("heavy", custom_services={"lanxang", "authelia", "traefik"}, domain="media.example.com")
 
     rules = yaml.safe_load(render_authelia_configuration(config, host_ip="192.168.1.5"))["access_control"]["rules"]
 
-    assert any(r.get("domain") == "atlas.media.example.com" and r.get("subject") == ["group:admin"] for r in rules)
+    assert any(r.get("domain") == "lanxang.media.example.com" and r.get("subject") == ["group:admin"] for r in rules)
 
 
-def test_atlas_config_seeded_once_with_env_references_and_env_keys_preserved(tmp_path):
+def test_lanxang_config_seeded_once_with_env_references_and_env_keys_preserved(tmp_path):
 
-    config = make_config("light", custom_services={"atlas", "jellyfin"})
+    config = make_config("light", custom_services={"lanxang", "jellyfin"})
     config.media_path = str(tmp_path / "media-root")
     stack = tmp_path / "stack"
 
     write_stack(config, output_dir=stack)
 
-    atlas_yaml = stack / "config" / "atlas" / "atlas.yaml"
-    seeded = atlas_yaml.read_text()
+    lanxang_yaml = stack / "config" / "lanxang" / "lanxang.yaml"
+    seeded = lanxang_yaml.read_text()
     parsed = yaml.safe_load(seeded)
     assert parsed["jellyfin"]["enabled"] is True
     assert parsed["jellyfin"]["api_key"] == "${JELLYFIN_API_KEY}"
-    assert parsed["intelligence"]["ollama_host"].startswith("${ATLAS_OLLAMA_HOST")
+    assert parsed["intelligence"]["ollama_host"].startswith("${LANXANG_OLLAMA_HOST")
     for sub in ("inventory", "reports", "logs", "notes"):
-        assert (stack / "config" / "atlas" / sub).is_dir()
-    assert (stack / "config" / "atlas" / "notes" / "README.md").exists()
+        assert (stack / "config" / "lanxang" / sub).is_dir()
+    assert (stack / "config" / "lanxang" / "notes" / "README.md").exists()
 
     env_path = stack / ".env"
-    env_path.write_text(env_path.read_text().replace("ATLAS_OLLAMA_HOST=\n", "ATLAS_OLLAMA_HOST=http://gpu:11434\n"))
-    atlas_yaml.write_text(seeded + "# my edit\n")
+    env_path.write_text(env_path.read_text().replace("LANXANG_OLLAMA_HOST=\n", "LANXANG_OLLAMA_HOST=http://gpu:11434\n"))
+    lanxang_yaml.write_text(seeded + "# my edit\n")
 
     write_stack(config, output_dir=stack)
 
-    assert "ATLAS_OLLAMA_HOST=http://gpu:11434" in env_path.read_text()
-    assert atlas_yaml.read_text().endswith("# my edit\n")
+    assert "LANXANG_OLLAMA_HOST=http://gpu:11434" in env_path.read_text()
+    assert lanxang_yaml.read_text().endswith("# my edit\n")
 
 
-def test_atlas_config_seeded_with_scan_and_notify_sections(tmp_path):
+def test_lanxang_config_seeded_with_scan_and_notify_sections(tmp_path):
 
-    config = make_config("light", custom_services={"atlas"})
+    config = make_config("light", custom_services={"lanxang"})
     config.media_path = str(tmp_path / "media-root")
     stack = tmp_path / "stack"
 
     write_stack(config, output_dir=stack)
 
-    parsed = yaml.safe_load((stack / "config" / "atlas" / "atlas.yaml").read_text())
+    parsed = yaml.safe_load((stack / "config" / "lanxang" / "lanxang.yaml").read_text())
 
     assert parsed["scan"]["enabled"] is True
     assert parsed["scan"]["subnets"] == []
@@ -4394,7 +4394,7 @@ def test_atlas_config_seeded_with_scan_and_notify_sections(tmp_path):
     assert parsed["notify"]["signal"]["recipients"] == []
 
 
-def test_write_stack_migrates_atlas_refresh_minutes_to_scan_minutes(tmp_path):
+def test_write_stack_migrates_atlas_refresh_minutes_to_lanxang_scan_minutes(tmp_path):
 
     media_path = tmp_path / "media-root"
     output_dir = tmp_path / "stack"
@@ -4414,15 +4414,98 @@ def test_write_stack_migrates_atlas_refresh_minutes_to_scan_minutes(tmp_path):
         puid=1000,
         pgid=1000,
         timezone="UTC",
-        custom_services={"atlas"}
+        custom_services={"lanxang"}
     )
 
     write_stack(config, output_dir=output_dir)
 
     env_content = (output_dir / ".env").read_text()
 
-    assert "ATLAS_SCAN_MINUTES=45" in env_content
-    assert "ATLAS_REFRESH_MINUTES" not in env_content
+    assert "LANXANG_SCAN_MINUTES=45" in env_content
+    assert "ATLAS_" not in env_content
+
+
+def test_write_stack_reads_atlas_env_values_before_lanxang_2(tmp_path):
+
+    stack = tmp_path / "stack"
+    stack.mkdir()
+    (stack / ".env").write_text(
+        "ATLAS_OLLAMA_HOST=http://gpu:11434\nATLAS_MODEL=qwen3:4b\nATLAS_SCAN_MINUTES=30\n"
+    )
+    config = make_config("light", custom_services={"lanxang"})
+    config.media_path = str(tmp_path / "media-root")
+
+    write_stack(config, output_dir=stack)
+
+    env_content = (stack / ".env").read_text()
+    assert "LANXANG_OLLAMA_HOST=http://gpu:11434\n" in env_content
+    assert "LANXANG_MODEL=qwen3:4b\n" in env_content
+    assert "LANXANG_SCAN_MINUTES=30\n" in env_content
+    assert "ATLAS_" not in env_content
+
+    # The new name wins once it's there.
+    (stack / ".env").write_text("LANXANG_MODEL=gemma4:12b\nATLAS_MODEL=qwen3:4b\n")
+    write_stack(config, output_dir=stack)
+    assert "LANXANG_MODEL=gemma4:12b\n" in (stack / ".env").read_text()
+
+
+def test_write_stack_moves_atlas_folder_to_lanxang(tmp_path):
+
+    stack = tmp_path / "stack"
+    old = stack / "config" / "atlas"
+    (old / "inventory").mkdir(parents=True)
+    (old / "inventory" / "atlas.db").write_text("data")
+    (old / "notes").mkdir()
+    (old / "notes" / "HOSTS.md").write_text("my hosts")
+    original = 'model: "${ATLAS_MODEL:-qwen3:8b}"\nproxmox:\n  user: atlas@pve\n'
+    (old / "atlas.yaml").write_text(original)
+    config = make_config("light", custom_services={"lanxang"})
+    config.media_path = str(tmp_path / "media-root")
+
+    result = write_stack(config, output_dir=stack)
+
+    new = stack / "config" / "lanxang"
+    assert not old.exists()
+    # Lanxang itself renames atlas.db on first start.
+    assert (new / "inventory" / "atlas.db").read_text() == "data"
+    assert (new / "notes" / "HOSTS.md").read_text() == "my hosts"
+    assert (new / "lanxang.yaml").read_text() == (
+        'model: "${LANXANG_MODEL:-qwen3:8b}"\nproxmox:\n  user: atlas@pve\n'
+    )
+    assert (new / "atlas.yaml.bak").read_text() == original
+    assert not (new / "atlas.yaml").exists()
+    assert not (new / "notes" / "README.md").exists()   # not re-seeded
+    assert any("docker rm -f atlas atlas-scan" in w for w in result["warnings"])
+
+
+def test_write_stack_leaves_atlas_folder_when_lanxang_folder_exists(tmp_path):
+
+    stack = tmp_path / "stack"
+    (stack / "config" / "atlas").mkdir(parents=True)
+    (stack / "config" / "atlas" / "atlas.yaml").write_text("old\n")
+    (stack / "config" / "lanxang").mkdir(parents=True)
+    config = make_config("light", custom_services={"lanxang"})
+    config.media_path = str(tmp_path / "media-root")
+
+    result = write_stack(config, output_dir=stack)
+
+    assert (stack / "config" / "atlas" / "atlas.yaml").read_text() == "old\n"
+    assert not any("docker rm -f atlas" in w for w in result["warnings"])
+
+
+def test_saved_atlas_selection_loads_as_lanxang(tmp_path):
+
+    state = {"tier": "light", "enabled_optional": ["atlas", "gluetun"], "custom_services": ["atlas", "jellyfin"]}
+    (tmp_path / ".vulcan-state.json").write_text(json.dumps(state))
+    (tmp_path / "plan.json").write_text(json.dumps(state))
+
+    for loaded in (load_previous_state(tmp_path), load_plan(tmp_path / "plan.json")):
+        assert loaded["enabled_optional"] == ["gluetun", "lanxang"]
+        assert loaded["custom_services"] == ["jellyfin", "lanxang"]
+
+    state["custom_services"] = None
+    (tmp_path / ".vulcan-state.json").write_text(json.dumps(state))
+    assert load_previous_state(tmp_path)["custom_services"] is None
 
 
 def test_write_stack_seeds_crowdsec_jellyfin_whitelist(tmp_path):

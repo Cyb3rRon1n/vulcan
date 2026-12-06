@@ -575,12 +575,12 @@ above are actually running.
   [Details](integrations.md#remote-desktop-gateway-guacamole)
 - **Lanxang** (network map + ops assistant): nothing to do for the map or device
   inventory - open its Homepage tile (or `/map`) and every container and LAN
-  device is already there, refreshed every 15 minutes by `atlas-scan`. Check
+  device is already there, refreshed every 15 minutes by `lanxang-scan`. Check
   the Triage tab for anything new or unrecognized. Add your other machines
   under `map.hosts`, and a Signal number under `notify.signal` for new/quiet
-  device alerts, in `stack/config/atlas/atlas.yaml`. For `lanxang chat` (in a
-  terminal: `docker exec -it atlas lanxang chat`) set `ATLAS_OLLAMA_HOST` in
-  `.env` to an Ollama server, then `docker compose up -d atlas atlas-scan`.
+  device alerts, in `stack/config/lanxang/lanxang.yaml`. For `lanxang chat` (in a
+  terminal: `docker exec -it lanxang lanxang chat`) set `LANXANG_OLLAMA_HOST` in
+  `.env` to an Ollama server, then `docker compose up -d lanxang lanxang-scan`.
   [Details](integrations.md#network-map-and-ops-assistant-lanxang)
 - **Tracearr** (stream stats), **ntfy** (push notifications) and
   **Glances** (host stats) need no setup beyond their first-visit account,

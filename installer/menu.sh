@@ -1615,7 +1615,7 @@ _guided_setup_customize_services() {
         "netdata:Netdata (system monitoring):Monitoring"
         "glances:Glances (system monitor + Homepage widgets):Monitoring"
         "ntfy:ntfy (self-hosted push notifications):Monitoring"
-        "atlas:Lanxang (network map + ops assistant):Monitoring"
+        "lanxang:Lanxang (network map + ops assistant):Monitoring"
         "gluetun:Gluetun (VPN):Infrastructure"
         "pihole:Pi-hole + Unbound (DNS ad-blocker):Infrastructure"
         "adguardhome:AdGuard Home (DNS ad-blocker):Infrastructure"
