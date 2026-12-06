@@ -166,7 +166,7 @@ WEB_FACING_SERVICES: frozenset[str] = frozenset({
     "dashy", "filebrowser", "tracearr", "threadfin", "portainer",
     "adguardhome", "glances", "navidrome", "komga", "kavita", "suwayomi",
     "mylar3", "lazylibrarian", "slskd", "calibre-web-automated", "ntfy",
-    "pihole", "guacamole", "atlas",
+    "pihole", "guacamole", "lanxang",
 })
 
 # Services that require admin-group membership when Authelia RBAC is active.
@@ -188,7 +188,7 @@ ADMIN_ONLY_SERVICES: frozenset[str] = frozenset({
     # A remote-desktop gateway into the LAN - admin only, never the media group.
     "guacamole",
     # Sees every container/host and can propose restarts - admin only.
-    "atlas",
+    "lanxang",
 })
 
 # Homepage tile groups - grouping/ordering is presentation-specific and
@@ -200,7 +200,7 @@ _HOMEPAGE_GROUPS: dict[str, list[str]] = {
     "Media Management": ["radarr", "sonarr", "lidarr", "readarr", "prowlarr", "bazarr", "maintainerr"],
     "Downloads": ["qbittorrent", "sabnzbd", "slskd", "metube", "downtify"],
     "Live TV": ["threadfin"],
-    "Monitoring": ["atlas", "uptime-kuma", "tracearr", "netdata", "glances", "ntfy"],
+    "Monitoring": ["lanxang", "uptime-kuma", "tracearr", "netdata", "glances", "ntfy"],
     "Security": ["authelia", "vaultwarden"],
     "Infrastructure": ["traefik", "filebrowser", "portainer", "adguardhome", "pihole", "guacamole"],
 }
@@ -242,7 +242,7 @@ _HOMEPAGE_PORTS: dict[str, int] = {
     "homepage": 3000,
     "authelia": 9091,
     "maintainerr": 6246,
-    "atlas": 8420,
+    "lanxang": 8420,
     "metube": 8081,
     "downtify": 8000,
     "vaultwarden": 8222,
@@ -301,7 +301,7 @@ _HOMEPAGE_DESCRIPTIONS: dict[str, str] = {
     "authelia": "Login protecting every routed service",
     "traefik": "Reverse proxy routing and dashboard",
     "maintainerr": "Automatically cleans up unwatched or unwanted media",
-    "atlas": "Network map, device triage and ops assistant",
+    "lanxang": "Network map, device triage and ops assistant",
     "metube": "Download videos from YouTube, Facebook, and hundreds of other sites straight into your library",
     "downtify": "Download Spotify tracks/playlists straight into your library",
     "netdata": "Real-time CPU, RAM, disk, network, and temperature monitoring",
@@ -532,6 +532,17 @@ def save_state(
     (output_dir / STATE_FILENAME).write_text(json.dumps(state, indent=2))
 
 
+def _rename_old_service_keys(state: dict) -> dict:
+    """Before Lanxang 2.0 its service key was "atlas" - a saved selection keeps working."""
+
+    for field_name in ("enabled_optional", "custom_services"):
+
+        if state.get(field_name) is not None:
+            state[field_name] = sorted({"lanxang" if key == "atlas" else key for key in state[field_name]})
+
+    return state
+
+
 def load_previous_state(output_dir: Path) -> dict | None:
     """
     Never raises - missing file, corrupt JSON, or an unknown tier name
@@ -542,9 +553,9 @@ def load_previous_state(output_dir: Path) -> dict | None:
 
         state = json.loads((output_dir / STATE_FILENAME).read_text())
         assert state["tier"] in TIERS
-        return state
+        return _rename_old_service_keys(state)
 
-    except (OSError, json.JSONDecodeError, KeyError, AssertionError):
+    except (OSError, json.JSONDecodeError, KeyError, AssertionError, TypeError):
         return None
 
 
@@ -577,10 +588,36 @@ def load_plan(path: Path) -> dict | None:
 
         plan = json.loads(path.read_text())
         assert plan["tier"] in TIERS
-        return plan
+        return _rename_old_service_keys(plan)
 
-    except (OSError, json.JSONDecodeError, KeyError, AssertionError):
+    except (OSError, json.JSONDecodeError, KeyError, AssertionError, TypeError):
         return None
+
+
+def _move_old_lanxang_folder(output_dir: Path) -> bool:
+    """
+    Before Lanxang 2.0 its folder was config/atlas with atlas.yaml in it, and the
+    seeded file referenced ${ATLAS_*}. Move it once so the inventory database and
+    notes carry over; the original atlas.yaml stays beside it as atlas.yaml.bak.
+    """
+
+    old_dir = output_dir / "config" / "atlas"
+    new_dir = output_dir / "config" / "lanxang"
+
+    if not old_dir.is_dir() or new_dir.exists():
+        return False
+
+    old_dir.rename(new_dir)
+
+    old_yaml = new_dir / "atlas.yaml"
+    new_yaml = new_dir / "lanxang.yaml"
+
+    if old_yaml.is_file() and not new_yaml.exists():
+
+        new_yaml.write_text(old_yaml.read_text().replace("${ATLAS_", "${LANXANG_"))
+        old_yaml.rename(new_dir / "atlas.yaml.bak")
+
+    return True
 
 
 def _preserved_vpn_value(output_dir: Path, key: str, default: str) -> str:
@@ -715,7 +752,7 @@ def render_compose(config: GenerationConfig, host_ip: str | None = None) -> str:
         cloudflare_email=config.cloudflare_email,
         tunnel_entrypoints=",tunnel" if "cloudflared" in enabled else "",
         ports=ports,
-        docker_gid=detect_docker_group_gid() if "atlas" in enabled else None,
+        docker_gid=detect_docker_group_gid() if "lanxang" in enabled else None,
         travel=travel,
         jellyfin_published_url=f"http://{config.hostname}.local:{ports['jellyfin']}" if travel else None,
         tailscale_hostname=f"{config.hostname}-travel",
@@ -743,9 +780,9 @@ def render_env(
     jellyfin_api_key: str = "",
     backup_offsite_target: str = "",
     backup_offsite_ssh_key: str = "",
-    atlas_ollama_host: str = "",
-    atlas_model: str = "qwen3:8b",
-    atlas_scan_minutes: str = "15",
+    lanxang_ollama_host: str = "",
+    lanxang_model: str = "qwen3:8b",
+    lanxang_scan_minutes: str = "15",
     travel_sync_from: str = "",
     travel_sync_path: str = "/mnt/media/media",
     travel_sync_max_gb: str = "200",
@@ -808,10 +845,10 @@ def render_env(
         jellyfin_api_key=jellyfin_api_key,
         backup_offsite_target=backup_offsite_target,
         backup_offsite_ssh_key=backup_offsite_ssh_key,
-        atlas_enabled="atlas" in enabled,
-        atlas_ollama_host=atlas_ollama_host,
-        atlas_model=atlas_model,
-        atlas_scan_minutes=atlas_scan_minutes,
+        lanxang_enabled="lanxang" in enabled,
+        lanxang_ollama_host=lanxang_ollama_host,
+        lanxang_model=lanxang_model,
+        lanxang_scan_minutes=lanxang_scan_minutes,
         travel_sync=config.tier.name == "travel",
         travel_sync_from=travel_sync_from,
         travel_sync_path=travel_sync_path,
@@ -822,7 +859,7 @@ def render_env(
     )
 
 
-_ATLAS_NOTES_README = """\
+_LANXANG_NOTES_README = """\
 # Notes for Lanxang
 
 Lanxang searches everything in this folder (Markdown, text, scripts) and attaches the
@@ -832,16 +869,16 @@ setup works, not generic advice.
 Good things to put here:
 
 - `HOSTS.md` - your machines, IPs and what runs where (add it to
-  `knowledge.pinned_paths` in atlas.yaml so every question sees it).
+  `knowledge.pinned_paths` in lanxang.yaml so every question sees it).
 - `incidents/` - one short file per problem you've solved: symptom, cause, how
   you found it, the fix. Files under `incidents/` rank first.
 - Runbooks, restore steps, the scripts you run by hand.
 """
 
 
-def render_atlas_config(config: GenerationConfig) -> str:
+def render_lanxang_config(config: GenerationConfig) -> str:
     """
-    Seeded once into config/atlas/atlas.yaml, never overwritten. ${VAR}
+    Seeded once into config/lanxang/lanxang.yaml, never overwritten. ${VAR}
     references are expanded by Lanxang from the container environment
     (compose passes them in from .env), so no secret lands in this file.
     """
@@ -856,8 +893,8 @@ name: {socket.gethostname() or "vulcan"}
 
 intelligence:
   provider: ollama
-  model: "${{ATLAS_MODEL:-qwen3:8b}}"
-  ollama_host: "${{ATLAS_OLLAMA_HOST:-http://ollama:11434}}"   # set ATLAS_OLLAMA_HOST in .env
+  model: "${{LANXANG_MODEL:-qwen3:8b}}"
+  ollama_host: "${{LANXANG_OLLAMA_HOST:-http://ollama:11434}}"   # set LANXANG_OLLAMA_HOST in .env
 
 jellyfin:                      # playback diagnosis in chat (key from .env JELLYFIN_API_KEY)
   enabled: {jellyfin}
@@ -865,15 +902,15 @@ jellyfin:                      # playback diagnosis in chat (key from .env JELLY
   api_key: "${{JELLYFIN_API_KEY}}"
 
 knowledge:
-  notes_paths: [/notes]        # = stack/config/atlas/notes
+  notes_paths: [/notes]        # = stack/config/lanxang/notes
   pinned_paths: []             # e.g. [/notes/HOSTS.md]
   auto_context: 3
 
 proxmox:                       # a Proxmox host: create an API token, then enable
   enabled: false
   host: ""
-  user: atlas@pve
-  token_name: atlas
+  user: lanxang@pve
+  token_name: lanxang
   token_value: ""
   verify_ssl: false
 
@@ -881,29 +918,29 @@ map:
   hosts: []                    # other machines to show on the map, e.g.
   #  - {{name: nas, address: 192.168.1.10, role: NAS, ports: [22, 5000]}}
 
-scan:                          # LAN discovery by the atlas-scan container (every ATLAS_SCAN_MINUTES)
+scan:                          # LAN discovery by the lanxang-scan container (every LANXANG_SCAN_MINUTES)
   enabled: true
   subnets: []                  # empty = the host's LAN; e.g. [192.168.1.0/24]
 
 notify:                        # Signal alerts for new devices / important devices going quiet
   signal:
-    url: ""                    # signal-cli-rest-api, e.g. http://127.0.0.1:8080 (atlas-scan uses host networking)
+    url: ""                    # signal-cli-rest-api, e.g. http://127.0.0.1:8080 (lanxang-scan uses host networking)
     number: ""
     recipients: []
 """
 
 
-_HREF_PATHS = {"guacamole": "/guacamole/", "threadfin": "/web/", "atlas": "/map"}
+_HREF_PATHS = {"guacamole": "/guacamole/", "threadfin": "/web/", "lanxang": "/map"}
 
 # dashboard-icons has no entry for these - fall back to Material Design Icons.
-_HOMEPAGE_ICONS = {"atlas": "mdi-radar"}
+_HOMEPAGE_ICONS = {"lanxang": "mdi-radar"}
 
 # Live widgets vulcan can wire with no API key to fill in.
 _HOMEPAGE_WIDGETS = {
     # Lanxang's own read-only summary of its latest network map.
-    "atlas": {
+    "lanxang": {
         "type": "customapi",
-        "url": "http://atlas:8420/api/summary",
+        "url": "http://lanxang:8420/api/summary",
         "refreshInterval": 60000,
         "mappings": [
             {"field": "to_triage", "label": "To triage"},
@@ -1823,12 +1860,20 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
         jellyfin_api_key=_preserved_vpn_value(output_dir, "JELLYFIN_API_KEY", ""),
         backup_offsite_target=_preserved_vpn_value(output_dir, "BACKUP_OFFSITE_TARGET", ""),
         backup_offsite_ssh_key=_preserved_vpn_value(output_dir, "BACKUP_OFFSITE_SSH_KEY", ""),
-        atlas_ollama_host=_preserved_vpn_value(output_dir, "ATLAS_OLLAMA_HOST", ""),
-        atlas_model=_preserved_vpn_value(output_dir, "ATLAS_MODEL", "qwen3:8b"),
-        # Old field name, kept for anyone regenerating on top of a pre-rename .env.
-        atlas_scan_minutes=_preserved_vpn_value(
-            output_dir, "ATLAS_SCAN_MINUTES",
-            _preserved_vpn_value(output_dir, "ATLAS_REFRESH_MINUTES", "15")
+        # Before Lanxang 2.0 these were ATLAS_* (and before that ATLAS_REFRESH_MINUTES):
+        # read the old name when .env doesn't have the new one yet.
+        lanxang_ollama_host=_preserved_vpn_value(
+            output_dir, "LANXANG_OLLAMA_HOST", _preserved_vpn_value(output_dir, "ATLAS_OLLAMA_HOST", "")
+        ),
+        lanxang_model=_preserved_vpn_value(
+            output_dir, "LANXANG_MODEL", _preserved_vpn_value(output_dir, "ATLAS_MODEL", "qwen3:8b")
+        ),
+        lanxang_scan_minutes=_preserved_vpn_value(
+            output_dir, "LANXANG_SCAN_MINUTES",
+            _preserved_vpn_value(
+                output_dir, "ATLAS_SCAN_MINUTES",
+                _preserved_vpn_value(output_dir, "ATLAS_REFRESH_MINUTES", "15")
+            )
         ),
         # User-filled travel sync settings - must survive a rebuild.
         travel_sync_from=_preserved_vpn_value(output_dir, "TRAVEL_SYNC_FROM", ""),
@@ -1844,6 +1889,10 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
     compose_path.write_text(render_compose(config, host_ip))
     env_path.write_text(env_content)
     save_state(config, output_dir)
+
+    # Before the config/<key> folders below are created - a fresh empty
+    # config/lanxang would stop the old folder from moving.
+    moved_lanxang = _move_old_lanxang_folder(output_dir)
 
     for key in enabled_service_keys(config):
         (output_dir / "config" / key).mkdir(parents=True, exist_ok=True)
@@ -2120,28 +2169,38 @@ def write_stack(config: GenerationConfig, output_dir: Path = STACK_DIR) -> dict:
                 "or by editing stack/config/authelia/users_database.yml directly."
             )
 
-    if "atlas" in enabled_service_keys(config):
+    if moved_lanxang:
 
-        atlas_dir = output_dir / "config" / "atlas"
+        warnings.append(
+            "Lanxang's folder moved from stack/config/atlas to stack/config/lanxang (its "
+            "data comes along; atlas.yaml is now lanxang.yaml, the original kept as "
+            "atlas.yaml.bak). The containers are now lanxang and lanxang-scan - remove "
+            "the old ones before starting: `docker rm -f atlas atlas-scan`, then "
+            "`docker compose up -d`."
+        )
+
+    if "lanxang" in enabled_service_keys(config):
+
+        lanxang_dir = output_dir / "config" / "lanxang"
 
         # Bind-mount targets must exist before `compose up`, or Docker creates
         # them root-owned and Lanxang (running as PUID) can't write its database.
         for sub in ("inventory", "reports", "logs", "notes"):
-            (atlas_dir / sub).mkdir(parents=True, exist_ok=True)
+            (lanxang_dir / sub).mkdir(parents=True, exist_ok=True)
 
-        atlas_yaml = atlas_dir / "atlas.yaml"
+        lanxang_yaml = lanxang_dir / "lanxang.yaml"
 
-        if not atlas_yaml.exists():
+        if not lanxang_yaml.exists():
 
-            atlas_yaml.write_text(render_atlas_config(config))
+            lanxang_yaml.write_text(render_lanxang_config(config))
 
-            (atlas_dir / "notes" / "README.md").write_text(_ATLAS_NOTES_README)
+            (lanxang_dir / "notes" / "README.md").write_text(_LANXANG_NOTES_README)
 
             warnings.append(
-                "Lanxang was pre-seeded at stack/config/atlas/atlas.yaml - its map "
+                "Lanxang was pre-seeded at stack/config/lanxang/lanxang.yaml - its map "
                 "and Homepage tile work right away. For `lanxang chat`, set "
-                "ATLAS_OLLAMA_HOST in .env; add your other machines under map.hosts "
-                "and your own notes under config/atlas/notes/. Vulcan won't overwrite it."
+                "LANXANG_OLLAMA_HOST in .env; add your other machines under map.hosts "
+                "and your own notes under config/lanxang/notes/. Vulcan won't overwrite it."
             )
 
     if "netdata" in enabled_service_keys(config):

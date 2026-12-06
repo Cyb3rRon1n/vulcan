@@ -602,14 +602,14 @@ services:
           memory: "{{ limits.decluttarr.memory }}"
     restart: unless-stopped
 {% endif %}
-{% if 'atlas' in enabled %}
-  # Lanxang (service key stays "atlas"): network map (/map), device triage, inventory/history, `lanxang chat`
+{% if 'lanxang' in enabled %}
+  # Lanxang: network map (/map), device triage, inventory/history, `lanxang chat`
   # ops assistant. Reads the Docker socket to see containers - root-equivalent
   # access, so it runs as PUID with only the docker group added, and is
   # admin-only behind Authelia.
-  atlas:
+  lanxang:
     image: ghcr.io/cyb3rron1n/lanxang:latest
-    container_name: atlas
+    container_name: lanxang
     user: "${PUID}:${PGID}"
 {% if docker_gid %}
     group_add:
@@ -618,38 +618,38 @@ services:
     environment:
       - TZ=${TZ}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
-      - ATLAS_OLLAMA_HOST=${ATLAS_OLLAMA_HOST:-}
-      - ATLAS_MODEL=${ATLAS_MODEL:-qwen3:8b}
+      - LANXANG_OLLAMA_HOST=${LANXANG_OLLAMA_HOST:-}
+      - LANXANG_MODEL=${LANXANG_MODEL:-qwen3:8b}
     volumes:
-      - ./config/atlas/atlas.yaml:/data/atlas.yaml:ro
-      - ./config/atlas/inventory:/data/inventory
-      - ./config/atlas/reports:/data/reports
-      - ./config/atlas/logs:/data/logs
-      - ./config/atlas/notes:/notes:ro
+      - ./config/lanxang/lanxang.yaml:/data/lanxang.yaml:ro
+      - ./config/lanxang/inventory:/data/inventory
+      - ./config/lanxang/reports:/data/reports
+      - ./config/lanxang/logs:/data/logs
+      - ./config/lanxang/notes:/notes:ro
       - /var/run/docker.sock:/var/run/docker.sock
-    # atlas web has device-edit (merge/split) and action-approve (restart/stop containers)
+    # Lanxang's web UI has device-edit (merge/split) and action-approve (restart/stop containers)
     # endpoints guarded only by a same-origin check - with a domain set it's reachable only
     # through Traefik + Authelia below; without one, this LAN port is the only way in, so
     # put your own auth proxy in front of it.
 {% if 'traefik' in enabled and domain %}
     ports:
-      - "127.0.0.1:{{ ports['atlas'] }}:8420"
+      - "127.0.0.1:{{ ports['lanxang'] }}:8420"
 {% else %}
     ports:
-      - "{{ ports['atlas'] }}:8420"
+      - "{{ ports['lanxang'] }}:8420"
 {% endif %}
 {% if 'traefik' in enabled and domain %}
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.atlas.rule=Host(`atlas.{{ domain }}`)"
-      - "traefik.http.routers.atlas.entrypoints=websecure{{ tunnel_entrypoints }}"
-      - "traefik.http.routers.atlas.tls=true"
+      - "traefik.http.routers.lanxang.rule=Host(`lanxang.{{ domain }}`)"
+      - "traefik.http.routers.lanxang.entrypoints=websecure{{ tunnel_entrypoints }}"
+      - "traefik.http.routers.lanxang.tls=true"
 {% if cloudflare_dns %}
-      - "traefik.http.routers.atlas.tls.certresolver=cloudflare"
+      - "traefik.http.routers.lanxang.tls.certresolver=cloudflare"
 {% endif %}
-      - "traefik.http.services.atlas.loadbalancer.server.port=8420"
+      - "traefik.http.services.lanxang.loadbalancer.server.port=8420"
 {% if 'crowdsec' in enabled or 'authelia' in enabled %}
-      - "traefik.http.routers.atlas.middlewares={{ [('crowdsec@docker' if 'crowdsec' in enabled else none), ('authelia@docker' if 'authelia' in enabled else none)] | select | join(',') }}"
+      - "traefik.http.routers.lanxang.middlewares={{ [('crowdsec@docker' if 'crowdsec' in enabled else none), ('authelia@docker' if 'authelia' in enabled else none)] | select | join(',') }}"
 {% endif %}
 {% endif %}
     # A plain Python web server - needs no capabilities.
@@ -660,18 +660,18 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "{{ limits.atlas.cpus }}"
-          memory: "{{ limits.atlas.memory }}"
+          cpus: "{{ limits.lanxang.cpus }}"
+          memory: "{{ limits.lanxang.memory }}"
     restart: unless-stopped
   # Finds every device on the LAN and keeps the map and the Homepage tile
   # current: the same image re-running scan / discover / proxmox scan / map
-  # every ATLAS_SCAN_MINUTES (default 15). Host networking lets it read the
+  # every LANXANG_SCAN_MINUTES (default 15). Host networking lets it read the
   # LAN's MAC addresses (a TCP-poke of every address, then /proc/net/arp) -
-  # that needs no added capabilities. Shares the atlas inventory DB (same
+  # that needs no added capabilities. Shares the Lanxang inventory DB (same
   # bind mounts as the web container above).
-  atlas-scan:
+  lanxang-scan:
     image: ghcr.io/cyb3rron1n/lanxang:latest
-    container_name: atlas-scan
+    container_name: lanxang-scan
     network_mode: host
     user: "${PUID}:${PGID}"
 {% if docker_gid %}
@@ -681,14 +681,14 @@ services:
     environment:
       - TZ=${TZ}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
-      - ATLAS_OLLAMA_HOST=${ATLAS_OLLAMA_HOST:-}
-      - ATLAS_MODEL=${ATLAS_MODEL:-qwen3:8b}
-      - ATLAS_SCAN_MINUTES=${ATLAS_SCAN_MINUTES:-15}
+      - LANXANG_OLLAMA_HOST=${LANXANG_OLLAMA_HOST:-}
+      - LANXANG_MODEL=${LANXANG_MODEL:-qwen3:8b}
+      - LANXANG_SCAN_MINUTES=${LANXANG_SCAN_MINUTES:-15}
     volumes:
-      - ./config/atlas/atlas.yaml:/data/atlas.yaml:ro
-      - ./config/atlas/inventory:/data/inventory
-      - ./config/atlas/reports:/data/reports
-      - ./config/atlas/logs:/data/logs
+      - ./config/lanxang/lanxang.yaml:/data/lanxang.yaml:ro
+      - ./config/lanxang/inventory:/data/inventory
+      - ./config/lanxang/reports:/data/reports
+      - ./config/lanxang/logs:/data/logs
       - /var/run/docker.sock:/var/run/docker.sock
     command:
       - sh
@@ -699,7 +699,7 @@ services:
           lanxang discover >/dev/null 2>&1
           lanxang proxmox scan >/dev/null 2>&1
           lanxang map >/dev/null 2>&1 && echo "$$(date -u +%FT%TZ) map refreshed"
-          sleep "$${ATLAS_SCAN_MINUTES}m"
+          sleep "$${LANXANG_SCAN_MINUTES}m"
         done
     healthcheck:
       disable: true
@@ -710,8 +710,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "{{ limits.atlas.cpus }}"
-          memory: "{{ limits.atlas.memory }}"
+          cpus: "{{ limits.lanxang.cpus }}"
+          memory: "{{ limits.lanxang.memory }}"
     restart: unless-stopped
 {% endif %}
 {% if 'maintainerr' in enabled %}
