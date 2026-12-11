@@ -1000,7 +1000,10 @@ services:
       # - PORT_FORWARD_ONLY=on
       # - VPN_PORT_FORWARDING=on
       # - VPN_PORT_FORWARDING_PROVIDER=${VPN_SERVICE_PROVIDER}
-      # - VPN_PORT_FORWARDING_UP_COMMAND=/bin/sh -c 'wget -qO- --post-data "json={\"listen_port\":{{ '{{PORTS}}' }},\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8080/api/v2/app/setPreferences'
+      # The up-command retries for up to 5 minutes: after a reboot or a
+      # recreate, qBittorrent starts only once gluetun is healthy, which is
+      # after the port is known, so a single try would leave it firewalled.
+      # - VPN_PORT_FORWARDING_UP_COMMAND=/bin/sh -c 'i=0; until wget -qO- --post-data "json={\"listen_port\":{{ '{{PORTS}}' }},\"random_port\":false,\"upnp\":false}" http://127.0.0.1:8080/api/v2/app/setPreferences; do i=$$((i+1)); [ $$i -ge 60 ] && exit 1; sleep 5; done'
       # Also enable qBittorrent > Options > WebUI > "Bypass authentication
       # for clients on localhost" so the up-command can set the port.
       # ------------------------------------------------------------------
