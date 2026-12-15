@@ -499,6 +499,47 @@ def test_backup_stack_skips_regeneratable_runtime_caches(tmp_path):
     assert any("runtime caches" in w for w in result["warnings"])
 
 
+def test_backup_stack_keeps_jellyfin_database_and_collections(tmp_path):
+
+    # config/jellyfin/data/data mixes the main database (users, watch
+    # history, library settings) with caches - only the caches may go.
+    stack_dir = tmp_path / "stack"
+    data = stack_dir / "config" / "jellyfin" / "data" / "data"
+
+    for cache in ("attachments", "subtitles", "trickplay", "keyframes"):
+        (data / cache).mkdir(parents=True)
+        (data / cache / "blob").write_bytes(b"x")
+
+    for kept in ("collections", "playlists"):
+        (data / kept).mkdir()
+        (data / kept / "list.xml").write_text("<Item/>")
+
+    conn = sqlite3.connect(data / "jellyfin.db")
+    conn.execute("CREATE TABLE Users (Name)")
+    conn.execute("INSERT INTO Users VALUES ('demo')")
+    conn.commit()
+    conn.close()
+
+    (stack_dir / "docker-compose.yml").write_text("services: {}\n")
+    (stack_dir / ".env").write_text("PUID=1000\n")
+
+    result = backup_stack(stack_dir=stack_dir, backup_dir=tmp_path / "backups")
+
+    with tarfile.open(result["backup_path"], "r:gz") as tar:
+        names = set(tar.getnames())
+        tar.extractall(tmp_path / "out", filter="data")
+
+    base = "config/jellyfin/data/data"
+    assert f"{base}/collections/list.xml" in names
+    assert f"{base}/playlists/list.xml" in names
+    for cache in ("attachments", "subtitles", "trickplay", "keyframes"):
+        assert f"{base}/{cache}" not in names
+
+    conn = sqlite3.connect(tmp_path / "out" / base / "jellyfin.db")
+    assert conn.execute("SELECT Name FROM Users").fetchall() == [("demo",)]
+    conn.close()
+
+
 def test_backup_stack_snapshots_live_sqlite_database_safely(tmp_path):
 
     stack_dir = tmp_path / "stack"
