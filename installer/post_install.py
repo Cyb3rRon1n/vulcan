@@ -264,7 +264,12 @@ _BACKUP_EXCLUDE_PREFIXES = (
     "jellyfin/cache",
     "jellyfin/log",
     "jellyfin/data/metadata",
-    "jellyfin/data/data",
+    # data/data also holds jellyfin.db (users, watch history, library
+    # settings), collections and playlists, so list only its caches.
+    "jellyfin/data/data/attachments",
+    "jellyfin/data/data/subtitles",
+    "jellyfin/data/data/trickplay",
+    "jellyfin/data/data/keyframes",
     "jellyfin/data/subtitles",
     "jellyfin/data/keyframes",
     # Downloaded model weights - re-downloadable, not config.
