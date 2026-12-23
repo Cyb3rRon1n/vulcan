@@ -110,6 +110,7 @@ def test_resource_limits_for_heavy_tier():
 
     assert limits["prowlarr"] == {"cpus": "1.5", "memory": "1g"}
     assert limits["jellyfin"] == {"cpus": "4.0", "memory": "4g"}
+    assert limits["sonarr"] == {"cpus": "4.0", "memory": "4g"}
 
 
 def test_resource_limits_for_travel_never_raises_and_falls_back_to_light():

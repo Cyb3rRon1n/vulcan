@@ -11,7 +11,7 @@ tier x service matrix by hand.
 RESOURCE_PROFILES: dict[str, str] = {
     "jellyfin": "heavy",
     "radarr": "standard",
-    "sonarr": "standard",
+    "sonarr": "heavy",  # anime searches (hundreds of releases per episode) ran Sonarr out of memory at 1.5g
     "prowlarr": "light",
     "qbittorrent": "standard",
     "sabnzbd": "standard",
